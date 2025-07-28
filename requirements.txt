@@ -7,4 +7,3 @@ scikit-learn
 yfinance
 requests
 python-dotenv
-gitpython
