@@ -5,8 +5,10 @@ import os
 import datetime
 import plotly.graph_objects as go
 import json
+from streamlit_autorefresh import st_autorefresh
 
-# from streamlit_extras.stylable_container import stylable_container
+# ⏱️ Auto-refresh the page every 10 seconds (10000 ms)
+st_autorefresh(interval=10_000, key="auto_refresh")
 
 if 'logged_in' not in st.session_state or not st.session_state.logged_in:
     st.switch_page("./Login.py")
@@ -42,6 +44,14 @@ def get_user_balance(username: str, user_file="users.csv"):
 
     return float(user_row.iloc[0]['balance'])
 
+def is_market_open():
+    """Check if market is open (9:15 AM to 3:30 PM)"""
+    now = datetime.datetime.now()
+    current_time = now.time()
+    market_open = datetime.time(9, 15)
+    market_close = datetime.time(15, 30)
+    
+    return market_open <= current_time <= market_close
 
 def load_today_news(files):
     today_key = datetime.datetime.now().strftime("%Y%m%d")
@@ -117,8 +127,8 @@ def show_price_chart(ticker, matched_time):
         )
 
         # Create time window ±10 minutes
-        start_time = matched_dt - datetime.timedelta(minutes=10)
-        end_time = matched_dt + datetime.timedelta(minutes=10)
+        start_time = matched_dt - datetime.timedelta(minutes=3)
+        end_time = matched_dt + datetime.timedelta(minutes=3)
 
         # Filter data within this window
         df_filtered = df[(df['timestamp'] >= start_time) & (df['timestamp'] <= end_time)]
@@ -136,11 +146,17 @@ def show_price_chart(ticker, matched_time):
             name=f"{ticker} Price"
         ))
 
+        price_min = df_filtered['close'].min()
+        price_max = df_filtered['close'].max()
+        price_range_buffer = (price_max - price_min) * 0.1  # 10% buffer
+
         fig.update_layout(
             title=f"{ticker} Price Around {matched_time}",
             xaxis_title="Date & Time",
             yaxis_title="Price (₹)",
-            yaxis=dict(range=[150, 250], tick0=150, dtick=10),
+            yaxis=dict(
+                range=[price_min - price_range_buffer, price_max + price_range_buffer]
+            ),
             template="plotly_white"
         )
 
@@ -157,8 +173,8 @@ def get_current_market_price(ticker):
         # Convert to datetime
         df['timestamp'] = pd.to_datetime(df['timestamp'], format="%Y-%m-%d %H:%M:%S")
 
-        # Get system time minus 1 hour
-        now = datetime.datetime.now() - datetime.timedelta(hours=1)
+        # Get current system time (changed from 1 hour prior)
+        now = datetime.datetime.now()
         current_time_str = now.strftime("%H:%M")
 
         # Extract only time portion from timestamp
@@ -183,9 +199,6 @@ def get_current_market_price(ticker):
 
 
 # Constants
-# ... [All your existing imports and login checks remain the same]
-
-# Constants
 user_balance = get_user_balance(username)
 if user_balance is None:
     st.error("User not found in database.")
@@ -208,54 +221,131 @@ if 'orders' not in st.session_state:
         st.session_state.orders.to_csv(ORDER_FILE, index=False)
 
 st.title("📈 Order Placement")
+
+# Market Status Display
+market_open = is_market_open()
+now = datetime.datetime.now()
+current_time = now.strftime("%H:%M")
+
+col_market, col_funds = st.columns([3, 2])
+
+if market_open:
+    col_market.success(f"🟢 Market is OPEN🕒 {current_time}")
+else:
+    col_market.error(f"🔴 Market is CLOSED🕒 {current_time}\n🕘 Trading Hours: 9:15 AM - 3:30 PM")
+
+# Always reload the current balance from users.csv
+user_balance = get_user_balance(username)
+if user_balance is None:
+    st.error("Unable to fetch updated balance from users.csv")
+    st.stop()
+
+col_funds.info(f"💰 Available Funds:\n₹{user_balance:.2f}")
+
+# Ticker selection
 ticker_options = ["AAPL", "GOOG", "IBM", "MSFT", "TSLA", "UL", "WMT"]
 ticker = st.selectbox("Select Ticker Symbol", ticker_options)
 
-# --- Show chart & price immediately ---
+# Get market price first
 market_price, matched_time = get_current_market_price(ticker)
-show_price_chart(ticker, matched_time)
-st.markdown(f"🕒 Simulated Market Time: `{matched_time}`")
+
+# Calculate spread prices
+if isinstance(market_price, (int, float)):
+    buy_price = market_price + 2
+    sell_price = market_price - 2
+else:
+    buy_price = "N/A"
+    sell_price = "N/A"
+
+# --- Compact Order Placement Form (moved up) ---
+st.subheader("Place an Order")
+
+# Custom CSS for better alignment
+st.markdown("""
+<style>
+.stSelectbox > div > div {
+    margin-bottom: 0px;
+}
+.stNumberInput > div > div {
+    margin-bottom: 0px;
+}
+.stTextInput > div > div {
+    margin-bottom: 0px;
+}
+.stButton > button {
+    margin-top: 24px;
+    width: 100%;
+}
+</style>
+""", unsafe_allow_html=True)
+
 st.markdown(f"💸 Market Price for `{ticker}`: ₹ `{market_price}`")
+if isinstance(market_price, (int, float)):
+    st.markdown(f"📊 **Spread**: Buy at ₹`{buy_price:.2f}` | Sell at ₹`{sell_price:.2f}`")
+else:
+    st.markdown("📊 **Spread**: N/A (Market data unavailable)")
 
-# --- Order Placement Form ---
-with st.form("order_form"):
-    st.subheader("Place a Mock Order")
+
+col1, col2, col3, col4 = st.columns([2, 2, 2, 2])
+
+with col1:
     action = st.selectbox("Buy or Sell", ["Buy", "Sell"])
-    quantity = st.number_input("Quantity", min_value=1, step=1)
-    input_price = st.text_input("Price (leave blank for market price)")
-    submitted = st.form_submit_button("Place Order")
+with col2:
+    quantity = st.number_input("Quantity", min_value=1, step=1, value=1)
+with col3:
+    input_price = st.text_input("Price (blank = spread)")
+with col4:
+    place_order = st.button("Place Order", type="primary")
 
-    if submitted:
+# Show chart and price information
+show_price_chart(ticker, matched_time)
+# Display spread
+# Process order placement
+if place_order:
+    if not market_open:
+        st.error("Cannot place orders when market is closed!")
+    else:
         try:
-            price = float(input_price) if input_price else market_price
-            total = price * quantity
-
-            if action == "Buy" and total > st.session_state.funds:
-                st.error(f"Not enough funds. Available: ₹{st.session_state.funds:.2f}")
+            if input_price:
+                price = float(input_price)
             else:
-                status = "Filled"
+                # Use spread prices instead of market price
                 if action == "Buy":
-                    st.session_state.funds -= total
+                    price = buy_price
+                else:  # Sell
+                    price = sell_price
+            
+            if not isinstance(price, (int, float)):
+                st.error("Price data unavailable. Cannot place order.")
+            else:
+                total = price * quantity
+
+                if action == "Buy" and total > st.session_state.funds:
+                    st.error(f"Not enough funds. Available: ₹{st.session_state.funds:.2f}")
                 else:
-                    st.session_state.funds += total
+                    status = "Filled"
+                    if action == "Buy":
+                        st.session_state.funds -= total
+                    else:
+                        st.session_state.funds += total
 
-                update_user_balance(username, st.session_state.funds)
+                    update_user_balance(username, st.session_state.funds)
 
-                new_order = pd.DataFrame([{
-                    "Ticker": ticker,
-                    "Action": action,
-                    "Quantity": quantity,
-                    "Price": price,
-                    "Total": total,
-                    "Status": status,
-                    "Username": username,
-                }])
-                st.session_state.orders = pd.concat([st.session_state.orders, new_order], ignore_index=True)
-                st.success(f"Order {status} at ₹{price:.2f} per share.")
-                st.balloons()
+                    new_order = pd.DataFrame([{
+                        "Ticker": ticker,
+                        "Action": action,
+                        "Quantity": quantity,
+                        "Price": price,
+                        "Total": total,
+                        "Status": status,
+                        "Username": username,
+                    }])
+                    st.session_state.orders = pd.concat([st.session_state.orders, new_order], ignore_index=True)
+                    st.success(f"Order {status} at ₹{price:.2f} per share.")
+                    st.balloons()
 
-                # Save updated orders
-                st.session_state.orders.to_csv(ORDER_FILE, index=False)
+                    # Save updated orders
+                    st.session_state.orders.to_csv(ORDER_FILE, index=False)
 
         except ValueError:
             st.warning("Please enter a valid price or leave it blank.")
@@ -277,7 +367,6 @@ if user_balance is None:
 user_orders = user_orders.drop(columns = ['Username'])
 buy_total = user_orders[user_orders['Action'] == 'Buy']['Total'].sum()
 sell_total = user_orders[user_orders['Action'] == 'Sell']['Total'].sum()
-st.info(f"💰 Available Funds: ₹{user_balance:.2f}")
 
 # --- Show Trade Ledger ---
 st.subheader("📜 Trade Ledger")
@@ -291,4 +380,3 @@ st.markdown("### 🗂️ News Filter")
 filter_option = st.radio("View news for:", ("All", "Selected Stock"))
 selected_filter = ticker if filter_option == "Selected Stock" else None
 display_news(all_news, filter_ticker=selected_filter)
-
