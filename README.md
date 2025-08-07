@@ -7,6 +7,7 @@
 ```bash
 cd Trading-System
 python -m venv env
-source venv/bin/activate
+# source venv/bin/activate
+source env/Scripts/activate
 pip install -r requirements.txt
-streamlit run app.py
+streamlit run Login.py

@@ -1,0 +1,4 @@
+Ticker,Action,Quantity,Price,Total,Status,Username,timestamp
+AAPL,Buy,1,211.73,211.73,Filled,abc123,2025-08-06 13:48:00
+UL,Buy,2,53.09,106.18,Filled,test123,2025-08-06 13:48:00
+UL,Buy,1,53.09,53.09,Filled,test123,2025-08-06 13:49:00

@@ -1,302 +1,415 @@
 import os
+import glob
 import streamlit as st
 import pandas as pd
 import plotly.graph_objs as go
 import plotly.express as px
-import glob
-# import json
 import numpy as np
+from streamlit_autorefresh import st_autorefresh
+import datetime
 
+# --- Session Management ---
 if 'logged_in' not in st.session_state or not st.session_state.logged_in:
     st.switch_page("./Login.py")
     st.stop()
+    
+if 'simulated_prices' not in st.session_state:
+    st.session_state['simulated_prices'] = {}
 
-data_folder = "simulation_historical_data"
-files = os.listdir(data_folder)
-assets = [f.split('_')[0] for f in files if f.endswith('.csv')]
+st.set_page_config(layout="wide")
+logged_in_username = st.session_state.get("username", None)
+if not logged_in_username:
+    st.warning("Please log in to continue.")
+    st.page_link("Login.py", label="Login", icon="🏠")
+    st.stop()
 
+# --- Global Data ---
+DATA_FOLDER_LIVE = "simulation_price_data_July_1-Aug_30"
+DATA_FOLDER_HISTORICAL = "simulation_historical_data"
+ORDERS_FILE = "orders.csv"
 
-#===============================================================================================
-st.header("Current Portfolio Holdings")
-data_folder_liveprice = "simulation_price_data_July_1-Aug_30"
+st_autorefresh(interval=60000, key="data_refresh")
 
-# --- Load and process orders data ---
-try:
-    df_trades = pd.read_csv("orders.csv")
-except FileNotFoundError:
-    st.error("`orders.csv` not found. Please ensure the file exists.")
-    st.stop() # Stop execution if the orders file is missing
+current_datetime = datetime.datetime.now()
+st.markdown(f"**Current Date and Time (Refreshes every minute):** `{current_datetime}`")
 
-myassets = df_trades['Ticker'].unique().tolist()
-st.write(f"Holdings: {', '.join(myassets)}")
+def load_orders(file_path, username):
+    """
+    Loads the orders CSV file and filters it by username.
+    Returns the filtered DataFrame or None if an error occurs or no data is found.
+    """
+    if not os.path.exists(file_path):
+        st.error(f"Error: `{file_path}` not found. Please ensure the file exists.")
+        return None
+    try:
+        df = pd.read_csv(file_path)
+        # Filter the DataFrame based on the provided username
+        user_df = df[df['Username'] == username].copy()
+        if user_df.empty:
+            st.info(f"No transactions found for user: **{username}**.")
+            st.stop()
+        return user_df
+    except Exception as e:
+        st.error(f"Error reading `{file_path}`: {e}")
+        return None
+        
+# The rest of your functions (get_simulated_prices, get_latest_prices, etc.) remain unchanged
+# as they will now receive the correctly filtered DataFrame.
 
-df_filled = df_trades[df_trades['Status'] == 'Filled']
-df_filled['Quantity'] = df_filled['Quantity'].astype(float)
+def get_simulated_prices(tickers):
+    """
+    Loads the price for each ticker at a specific historical time (current time minus 3 hours) from a CSV file.
+    """
+    price_data = []  # A list to store dictionaries of ticker and price
+    target_datetime = datetime.datetime.now() - datetime.timedelta(hours=0)
 
-# --- 1. Correct the file path for `latest_prices` ---
-latest_prices = {}
-for asset in myassets:
-    file_path = os.path.join(data_folder_liveprice, f"simulated_{asset}_live.csv")
-    if os.path.exists(file_path):
+    for ticker in tickers:
+        file_path = os.path.join(DATA_FOLDER_LIVE, f"simulated_{ticker}_live.csv")
         try:
-            # Get the latest closing price
-            latest_price_df = pd.read_csv(file_path)
-            latest_prices[asset] = latest_price_df['close'].iloc[-1]
-        except Exception as e:
-            st.warning(f"Could not read data for {asset}. Error: {e}" + file_path)
+            df = pd.read_csv(file_path)
+            df['timestamp'] = df['timestamp'].str.split('.').str[0]
+            df['timestamp'] = pd.to_datetime(df['timestamp'])
+            df = df.set_index('timestamp')
+            price_row = df.asof(target_datetime)
+            
+            if price_row is not None and not price_row.empty:
+                new_price = price_row['close']
+            else:
+                st.warning(f"No data found for {ticker} at or before {target_datetime}. Using the earliest available price.")
+                new_price = df['close'].iloc[0]
+
+        except (FileNotFoundError, KeyError, IndexError) as e:
+            st.warning(f"Could not load or find price data for {ticker}. Error: {e}")
+            new_price = 0.0
+
+        st.session_state['simulated_prices'][ticker] = new_price
+        price_data.append({'Ticker': ticker, 'Price': new_price})
+
+    if price_data:
+        prices_df = pd.DataFrame(price_data)
+        prices_df['Price'] = prices_df['Price'].apply(lambda x: f"₹{x:,.2f}")
+        prices_df = prices_df.set_index('Ticker')
+        st.subheader(f"Latest Prices (based on time: {target_datetime.strftime('%Y-%m-%d %H:%M:%S')})")
+        st.dataframe(prices_df.T, use_container_width=True)
     else:
-        st.warning(f"Data file for {asset} not found at {file_path}. Skipping.")
+        st.info("No simulated price data to display.")
+        
+    return st.session_state['simulated_prices']
+
+def get_latest_prices(tickers, directory):
+    """
+    Loads the latest closing price for each ticker from individual CSV files.
+    """
+    latest_prices = {}
+    price_strings = []
+    for ticker in tickers:
+        file_path = os.path.join(directory, f"simulated_{ticker}_live.csv")
+        if os.path.exists(file_path):
+            try:
+                live_price_df = pd.read_csv(file_path)
+                latest_price = live_price_df['close'].iloc[-1]
+                latest_prices[ticker] = latest_price
+                price_strings.append(f"{ticker}: ${latest_price:,.2f}")
+            
+            except KeyError:
+                st.warning(f"The 'close' column was not found in the file for {ticker}.")
+            except Exception as e:
+                st.warning(f"Could not read data for {ticker}. Error: {e}")
+        else:
+            st.warning(f"Live price file for {ticker} not found. Skipping.")
+    
+    return latest_prices
+
+def calculate_portfolio_pnl(orders_df, live_prices, as_of_date=None):
+    """
+    Calculates portfolio's net position, P&L, and market value.
+    Returns a DataFrame with the summary.
+    """
+    if 'timestamp' in orders_df.columns:
+        orders_df['timestamp'] = pd.to_datetime(orders_df['timestamp'])
+    else:
+        raise ValueError("orders_df must contain a 'timestamp' column for date-based calculations.")
+
+    if as_of_date:
+        filled_orders = orders_df[(orders_df['Status'] == 'Filled') & (orders_df['timestamp'] <= as_of_date)].copy()
+    else:
+        filled_orders = orders_df[orders_df['Status'] == 'Filled'].copy()
+
+    net_positions = filled_orders.groupby('Ticker').apply(
+        lambda x: x[x['Action'] == 'Buy']['Quantity'].sum() - x[x['Action'] == 'Sell']['Quantity'].sum()
+    ).rename('Net Quantity')
+
+    buy_values = filled_orders[filled_orders['Action'] == 'Buy'].groupby('Ticker')['Total'].sum().rename('Total Buy Value')
+    buy_quantities = filled_orders[filled_orders['Action'] == 'Buy'].groupby('Ticker')['Quantity'].sum()
+    avg_costs = (buy_values / buy_quantities).rename('Average Cost').fillna(0)
+    
+    final_results = pd.DataFrame({
+        'Net Quantity': net_positions,
+        'Average Cost': avg_costs,
+    }).fillna(0)
+
+    sell_values = filled_orders[filled_orders['Action'] == 'Sell'].groupby('Ticker')['Total'].sum()
+    shares_sold = filled_orders[orders_df['Action'] == 'Sell'].groupby('Ticker')['Quantity'].sum()
+    realized_pnl = sell_values.fillna(0) - (shares_sold.fillna(0) * final_results['Average Cost'])
+    final_results['Realized P&L'] = realized_pnl.fillna(0)
+
+    final_results['Market Value'] = final_results.apply(
+        lambda row: row['Net Quantity'] * live_prices.get(row.name, 0), axis=1
+    )
+    final_results['Unrealized P&L'] = final_results['Market Value'] - (final_results['Net Quantity'] * final_results['Average Cost'])
+    
+    for col in ['Average Cost', 'Realized P&L', 'Market Value', 'Unrealized P&L']:
+        final_results[col] = final_results[col].map(lambda x: f'${x:,.2f}' if isinstance(x, (int, float)) else x)
+    
+    return final_results
 
 
-# --- Calculate net holdings (Buys - Sells) ---
-holdings_df = df_filled.groupby(['Ticker', 'Action'])['Quantity'].sum().unstack(fill_value=0)
-holdings_df['Net Quantity'] = holdings_df.get('Buy', 0) - holdings_df.get('Sell', 0)
-holdings_df = holdings_df[holdings_df['Net Quantity'] > 0]
+def create_position_chart(df):
+    """
+    Creates a Plotly bar chart for net positions.
+    """
+    chart_df = df.copy()
+    chart_df['Net Quantity'] = pd.to_numeric(
+        chart_df['Net Quantity'].astype(str).str.replace('[$,]', '', regex=True).replace('N/A .*', '0', regex=True),
+        errors='coerce'
+    )
+    chart_df = chart_df.reset_index().rename(columns={'index': 'Ticker'})
+    chart_df['Color'] = chart_df['Net Quantity'].apply(lambda x: 'green' if x > 0 else 'red')
+    
+    fig = px.bar(
+        chart_df,
+        x='Ticker',
+        y='Net Quantity',
+        color='Color',
+        color_discrete_map={'green': 'green', 'red': 'red'},
+        title='Portfolio Net Positions',
+        labels={'Net Quantity': 'Net Quantity of Shares'}
+    )
+    fig.update_layout(showlegend=False)
+    return fig
 
-# --- Merge with latest prices
-holdings_df['Latest Price'] = holdings_df.index.map(latest_prices)
-holdings_df['Market Value'] = holdings_df['Net Quantity'] * holdings_df['Latest Price']
+def load_risk_data(tickers, historical_data_folder):
+    """
+    Loads historical data for risk metric calculations.
+    """
+    historical_dfs = {}
+    for ticker in tickers:
+        file_path = os.path.join(historical_data_folder, f'{ticker}_2025_historical.csv')
+        if os.path.exists(file_path):
+            try:
+                historical_dfs[ticker] = pd.read_csv(file_path, index_col='timestamp', parse_dates=True)
+            except Exception as e:
+                st.warning(f"Error reading historical data for {ticker}: {e}")
+    return historical_dfs
 
-# Reset index for plotting
-holdings_df = holdings_df.reset_index()
+def calculate_risk_metrics(historical_dfs):
+    """
+    Calculates annualized standard deviation (volatility) and beta.
+    """
+    if not historical_dfs:
+        return None
 
-# 📊 PIE CHART
-col1, col2 = st.columns([1, 1])
+    aligned_df = pd.concat([df['close'] for df in historical_dfs.values()], axis=1)
+    aligned_df.columns = historical_dfs.keys()
+    daily_returns = aligned_df.pct_change().dropna()
+    
+    if daily_returns.empty:
+        return None
 
-with col1:
-    st.markdown("### Portfolio Allocation")
-    if not holdings_df.empty:
-        # Check for non-zero market value
-        if holdings_df['Market Value'].sum() > 0:
+    market_returns = daily_returns.mean(axis=1)
+
+    risk_data = []
+    for ticker in daily_returns.columns:
+        volatility = daily_returns[ticker].std() * np.sqrt(252)
+        if market_returns.var() != 0:
+            beta = daily_returns[ticker].cov(market_returns) / market_returns.var()
+        else:
+            beta = 0 # Avoid division by zero
+        
+        risk_data.append({
+            'Ticker': ticker,
+            'Annualized Standard Deviation (Volatility)': volatility,
+            'Beta': beta
+        })
+    return pd.DataFrame(risk_data)
+
+# --- Main Streamlit App Layout ---
+st.title(f"Portfolio Dashboard for {logged_in_username}")
+st.markdown("---")
+
+# Load the orders and filter them by the logged-in user
+user_orders_df = load_orders(ORDERS_FILE, logged_in_username)
+
+# The rest of the code now works with the filtered DataFrame `user_orders_df`
+if user_orders_df is not None:
+    # --- Section 1: Portfolio Holdings and P&L Summary ---
+    st.header("Current Portfolio Holdings")
+    
+    portfolio_tickers = user_orders_df['Ticker'].unique().tolist()
+    st.write(f"Holdings: {', '.join(portfolio_tickers)}")
+
+    # Load live prices for P&L calculation
+    live_prices = get_latest_prices(portfolio_tickers, DATA_FOLDER_LIVE)
+    simulated_prices = get_simulated_prices(portfolio_tickers)
+
+    col1, col2 = st.columns([1, 1])
+
+    with col1:
+        st.markdown("### Portfolio Allocation")
+        df_filled = user_orders_df[user_orders_df['Status'] == 'Filled']
+        holdings_df = df_filled.groupby(['Ticker', 'Action'])['Quantity'].sum().unstack(fill_value=0)
+        holdings_df['Net Quantity'] = holdings_df.get('Buy', 0) - holdings_df.get('Sell', 0)
+        holdings_df = holdings_df[holdings_df['Net Quantity'] > 0]
+        
+        holdings_df['Market Value'] = holdings_df.apply(lambda row: row['Net Quantity'] * simulated_prices.get(row.name, 0), axis=1)
+
+        if not holdings_df.empty and holdings_df['Market Value'].sum() > 0:
             fig_pie = go.Figure(data=[
-                go.Pie(labels=holdings_df['Ticker'], values=holdings_df['Market Value'], hole=0.4)
+                go.Pie(labels=holdings_df.index, values=holdings_df['Market Value'], hole=0.4)
             ])
             fig_pie.update_layout(title="Current Portfolio Allocation (by Value)")
             st.plotly_chart(fig_pie, use_container_width=True)
         else:
-            st.info("Market values are zero. Nothing to display in pie chart.")
-    else:
-        st.info("No holdings available to display in the pie chart.")
+            st.table(holdings_df)
+            st.info("No holdings available to display in the pie chart.")
 
-# 📋 TABLE
-with col2:
-    st.markdown("### Holdings Table")
-    # Clean up the table display
-    display_df = holdings_df[['Ticker', 'Net Quantity', 'Latest Price', 'Market Value']]
-    display_df = display_df.sort_values(by='Market Value', ascending=False).reset_index(drop=True)
-    
-    # Format the columns for better readability
-    st.dataframe(display_df.style.format({
-        'Net Quantity': '{:.2f}',
-        'Latest Price': '₹{:.2f}',
-        'Market Value': '₹{:.2f}'
-    }), use_container_width=True)
-#===============================================================================================
-data_folder = "simulation_price_data_July_1-Aug_30"
-
-# --- Step 1: Get a list of all available stock files ---
-# This will find all files that match the pattern in the data folder.
-file_list = glob.glob(os.path.join(data_folder, "simulated_*.csv"))
-
-# --- Step 2: Extract just the stock names from the file paths ---
-# This list will be used for the selectbox.
-
-# --- Configuration for wider layout ---
-st.set_page_config(layout="wide")
-
-# Define the data folder
-data_folder = "simulation_price_data_July_1-Aug_30"
-
-st.title("Stock Price Trends Visualizer")
-
-# --- Step 1: Get a list of all available stock files ---
-file_list = glob.glob(os.path.join(data_folder, "simulated_*.csv"))
-stock_names = [
-    os.path.basename(file).replace("simulated_", "").replace("_live.csv", "")
-    for file in file_list
-]
-
-if not stock_names:
-    st.error(f"No stock data files found in the '{data_folder}' folder.")
-else:
-    # --- Step 3: Use st.multiselect for multiple selections ---
-    selected_stocks = st.multiselect("Choose stocks to compare", stock_names, default=stock_names[0])
-
-    # --- Check if any stocks were selected ---
-    if selected_stocks:
-        all_dfs = []
-        # --- Step 4: Loop through the selected stocks to load their data ---
-        for stock in selected_stocks:
-            file_path = os.path.join(data_folder, f"simulated_{stock}_live.csv")
-
-            try:
-                df = pd.read_csv(file_path)
-                
-                # --- Preprocess and Rename Columns (as before) ---
-                df = df.rename(columns={
-                    'Date': 'timestamp',
-                    'Open': 'open',
-                    'High': 'high',
-                    'Low': 'low',
-                    'Close': 'close'
-                })
-                df['timestamp'] = pd.to_datetime(df['timestamp'])
-                df = df.sort_values('timestamp')
-                
-                # --- Add a new column to identify the stock ---
-                df['stock_ticker'] = stock
-                all_dfs.append(df)
-
-            except FileNotFoundError:
-                st.error(f"File not found for {stock}: {file_path}")
+    with col2:
+        st.markdown("### Portfolio Summary & P&L")
         
-        # --- Step 5: Combine all dataframes into a single dataframe ---
-        if all_dfs:
-            combined_df = pd.concat(all_dfs, ignore_index=True)
+        selected_date = st.date_input("View portfolio as of:", value=datetime.date.today())
+        selected_time = st.time_input("View portfolio as of time:", value=datetime.time(14,0,0))
+        
+        combined_datetime = datetime.datetime.combine(selected_date, selected_time)
+        as_of_datetime = pd.to_datetime(combined_datetime)
+        
+        st.markdown(as_of_datetime)
+        portfolio_summary = calculate_portfolio_pnl(user_orders_df, simulated_prices, as_of_datetime)
 
-            # --- Plot function for multiple stocks ---
-            def plot_stock_trend(df, column, title):
-                # We use the 'stock_ticker' column to create multiple lines
-                fig = px.line(df, x='timestamp', y=column, color='stock_ticker', 
-                              title=title, 
-                              labels={'timestamp': 'Date', column: 'Price', 'stock_ticker': 'Stock'})
-                fig.update_layout(height=400)
-                return fig
-
-            # --- Display the plots in a 2x2 grid ---
-            st.header(f"Price Trends for {', '.join(selected_stocks)}")
-            
-            col1, col2 = st.columns(2)
-            
-            with col1:
-                st.plotly_chart(plot_stock_trend(combined_df, 'open', 'Open Price Over Time'), use_container_width=True)
-                st.plotly_chart(plot_stock_trend(combined_df, 'high', 'High Price Over Time'), use_container_width=True)
-            
-            with col2:
-                st.plotly_chart(plot_stock_trend(combined_df, 'close', 'Close Price Over Time'), use_container_width=True)
-                st.plotly_chart(plot_stock_trend(combined_df, 'low', 'Low Price Over Time'), use_container_width=True)
-    else:
-        st.info("Please select at least one stock to display.")
-
-#===============================================================================================
-def load_portfolio_tickers(file_path='orders.csv'):
-    """Loads a list of unique stock tickers from the user's orders file."""
-    if not os.path.exists(file_path):
-        return []
-    try:
-        df_trades = pd.read_csv(file_path)
-        if 'Ticker' in df_trades.columns:
-            return df_trades['Ticker'].unique().tolist()
+        if not portfolio_summary.empty:
+            st.dataframe(
+                portfolio_summary[['Net Quantity', 'Average Cost', 'Market Value', 'Unrealized P&L', 'Realized P&L']],
+                use_container_width=True
+            )
         else:
-            return []
-    except Exception as e:
-        st.error(f"Error reading 'orders.csv': {e}")
-        return []
-
-# --- Main Function to Calculate and Display Risk Metrics ---
-def show_risk_analysis():
-    st.header("📉 Portfolio Risk Analysis")
-    st.markdown("""
-        This section provides key risk metrics for your portfolio stocks.
-    """)
-    
-    # Define data folder
-    DATA_DIR = "simulation_price_data_July_1-Aug_30"
-    
-    # Load all available stock names
-    stock_files = glob.glob(os.path.join(DATA_DIR, "simulated_*.csv"))
-    all_stock_names = [os.path.basename(f).replace("simulated_", "").replace("_live.csv", "") for f in stock_files]
-
-    # Load portfolio tickers
-    portfolio_tickers = load_portfolio_tickers()
-    
-    if not portfolio_tickers:
-        st.warning("No portfolio data found in 'orders.csv' to analyze.")
-        return
-
-    # --- Step 1: Load all historical data and calculate daily returns ---
-    all_returns = {}
-    for ticker in all_stock_names:
-        file_path = os.path.join(DATA_DIR, f"simulated_{ticker}_live.csv")
-        try:
-            df = pd.read_csv(file_path, index_col='timestamp', parse_dates=True)
-            df.sort_index(inplace=True)
-            df['Daily_Return'] = df['close'].pct_change()
-            all_returns[ticker] = df['Daily_Return']
-        except FileNotFoundError:
-            continue
-
-    if not all_returns:
-        st.error("No historical data found to perform risk analysis.")
-        return
-
-    returns_df = pd.DataFrame(all_returns)
-    returns_df = returns_df.dropna()
-    
-    if returns_df.empty:
-        st.warning("Historical data is too short to calculate returns.")
-        return
-
-    # --- Step 2: Create a mock market index ---
-    returns_df['Market'] = returns_df.mean(axis=1)
-
-    # --- Step 3: Calculate Metrics for Portfolio Stocks ---
-    risk_metrics = []
-    for ticker in portfolio_tickers:
-        if ticker in returns_df.columns:
-            # Calculate Standard Deviation
-            std_dev = returns_df[ticker].std() * np.sqrt(252) # Annualized Std Dev
-
-            # Calculate Beta
-            covariance = returns_df[[ticker, 'Market']].cov().iloc[0, 1]
-            market_variance = returns_df['Market'].var()
-            beta = covariance / market_variance if market_variance != 0 else np.nan
-            
-            risk_metrics.append({
-                'Ticker': ticker,
-                'Annualized Standard Deviation (Volatility)': std_dev,
-                'Beta': beta
-            })
-    
-    # --- Step 4: Display the results as a DataFrame and a Graph ---
-    if risk_metrics:
-        risk_df = pd.DataFrame(risk_metrics).round(2)
-        st.dataframe(risk_df, use_container_width=True)
-
-        st.markdown("---")
-        st.subheader("Risk & Volatility Scatter Plot")
+            st.info("No filled transactions found on or before the selected date.")
         
-        # Create the scatter plot
-        fig = px.scatter(
-            risk_df,
-            x='Beta',
-            y='Annualized Standard Deviation (Volatility)',
-            text='Ticker',
-            title='Stock Risk Profile: Volatility vs. Market Sensitivity',
-            hover_name='Ticker',
-            color='Beta' # Color the points based on their beta value
+        total_unrealized = pd.to_numeric(portfolio_summary['Unrealized P&L'].str.replace('[$,]', '', regex=True), errors='coerce').sum()
+        total_realized = pd.to_numeric(portfolio_summary['Realized P&L'].str.replace('[$,]', '', regex=True), errors='coerce').sum()
+        total_pnl = total_unrealized + total_realized
+        st.metric(label="Total Net Profit/Loss", value=f"${total_pnl:,.2f}")
+
+    st.markdown("---")
+    st.header("Portfolio Positions")
+    col1, col2 = st.columns(2)
+    with col1:
+        position_chart = create_position_chart(portfolio_summary)
+        st.plotly_chart(position_chart, use_container_width=True)
+    with col2:
+        st.markdown(
+            """
+            This bar chart visualizes your **Net Quantity of Shares** for each ticker in your portfolio.
+            * **Green Bars (Positive Quantity):** Indicate a **long position**, meaning you own these shares.
+            * **Red Bars (Negative Quantity):** Indicate a **short position**, meaning you have sold shares you don't own.
+            This chart helps you quickly understand your exposure to each stock.
+            """
         )
-        
-        # Customize the layout
-        fig.update_traces(textposition='top center')
-        cols = st.columns([1,1])
-        with cols[0]:
-            st.plotly_chart(fig, use_container_width=True)
+    st.markdown("---")
 
-        with cols[1]:
-            st.subheader("Explanation of Metrics:")
+    # --- Section 2: Stock Price Trends Visualizer ---
+    st.title("Stock Price Trends Visualizer")
+    file_list = glob.glob(os.path.join(DATA_FOLDER_LIVE, "simulated_*.csv"))
+    all_stock_names = [
+        os.path.basename(file).replace("simulated_", "").replace("_live.csv", "")
+        for file in file_list
+    ]
+
+    if not all_stock_names:
+        st.error(f"No stock data files found in the '{DATA_FOLDER_LIVE}' folder.")
+    else:
+        selected_stocks = st.multiselect(
+            "Choose stocks to compare", 
+            all_stock_names, 
+            default=all_stock_names[:2]
+        )
+
+        if selected_stocks:
+            all_dfs = []
+            for stock in selected_stocks:
+                file_path = os.path.join(DATA_FOLDER_LIVE, f"simulated_{stock}_live.csv")
+                try:
+                    df = pd.read_csv(file_path).rename(columns={'Date': 'timestamp', 'Open': 'open', 'High': 'high', 'Low': 'low', 'Close': 'close'})
+                    df['timestamp'] = df['timestamp'].str.split('.').str[0]
+                    df['timestamp'] = pd.to_datetime(df['timestamp'])
+                    df['stock_ticker'] = stock
+                    all_dfs.append(df)
+                except (FileNotFoundError, KeyError) as e:
+                    st.warning(f"Could not load data for {stock}. Error: {e}")
+            
+            if all_dfs:
+                combined_df = pd.concat(all_dfs, ignore_index=True)
+
+                def plot_stock_trend(df, column, title):
+                    fig = px.line(df, x='timestamp', y=column, color='stock_ticker', 
+                                  title=title, labels={'timestamp': 'Date', column: 'Price', 'stock_ticker': 'Stock'})
+                    fig.update_layout(height=400)
+                    return fig
+
+                st.subheader(f"Price Trends for {', '.join(selected_stocks)}")
+                col1_chart, col2_chart = st.columns(2)
+                
+                with col1_chart:
+                    st.plotly_chart(plot_stock_trend(combined_df, 'open', 'Open Price Over Time'), use_container_width=True)
+                    st.plotly_chart(plot_stock_trend(combined_df, 'high', 'High Price Over Time'), use_container_width=True)
+                
+                with col2_chart:
+                    st.plotly_chart(plot_stock_trend(combined_df, 'close', 'Close Price Over Time'), use_container_width=True)
+                    st.plotly_chart(plot_stock_trend(combined_df, 'low', 'Low Price Over Time'), use_container_width=True)
+            else:
+                st.info("No data available for the selected stocks.")
+        else:
+            st.info("Please select at least one stock to display.")
+    st.markdown("---")
+
+    # --- Section 3: Risk Analysis ---
+    st.header("Risk Analysis")
+    historical_dfs = load_risk_data(portfolio_tickers, DATA_FOLDER_HISTORICAL)
+    risk_df = calculate_risk_metrics(historical_dfs)
+
+    if risk_df is not None and not risk_df.empty:
+        col1_risk, col2_risk = st.columns(2)
+
+        with col1_risk:
+            st.subheader("Volatility Plot (Annualized Standard Deviation)")
+            fig_volatility = px.bar(
+                risk_df,
+                x='Ticker',
+                y='Annualized Standard Deviation (Volatility)',
+                title='Stock Volatility',
+                labels={'Annualized Standard Deviation (Volatility)': 'Annualized Standard Deviation'}
+            )
+            st.plotly_chart(fig_volatility, use_container_width=True)
             st.markdown(
-                "**Standard Deviation (Volatility):** A measure of how much a stock's daily returns fluctuate. "
-                "A higher value indicates a more volatile (and therefore riskier) stock."
+                "**Explanation:** Volatility quantifies price swings and risk. A higher standard deviation indicates greater price variation."
             )
             st.markdown(
-                "**Beta:** Measures a stock's volatility relative to the overall market. "
-                "A value greater than 1 suggests the stock is more volatile than the market, "
-                "while a value less than 1 suggests it's less volatile."
+                "**Formula:** Annualized Standard Deviation $= {Daily Standard Deviation} * \sqrt{252}$"
+            )
+
+        with col2_risk:
+            st.subheader("Beta Plot")
+            fig_beta = px.bar(
+                risk_df,
+                x='Ticker',
+                y='Beta',
+                title='Stock Beta',
+                labels={'Beta': 'Beta Value'}
+            )
+            st.plotly_chart(fig_beta, use_container_width=True)
+            st.markdown(
+                "**Explanation:** Beta measures a stock's volatility relative to the market. A beta of 1 moves with the market; >1 is more volatile, <1 is less volatile."
+            )
+            st.markdown(
+                "**Formula:** $\\beta = \\frac{\\text{Covariance}(\\text{Stock Returns}, \\text{Market Returns})}{\\text{Variance}(\\text{Market Returns})}$"
             )
     else:
         st.warning("No risk metrics could be calculated for the stocks in your portfolio.")
-        
-# --- Run the Risk Analysis Function ---
-if __name__ == "__main__":
-    show_risk_analysis()

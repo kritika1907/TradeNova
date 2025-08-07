@@ -21,7 +21,7 @@ def save_user(username, password):
     df = load_users()
     if username in df['username'].values:
         return False  # username already exists
-    df.loc[len(df)] = [username, password, 250]  # default balance = 0
+    df.loc[len(df)] = [username, password, 25000]  # default balance = 0
     df.to_csv(USER_CSV, index=False)
     return True
 

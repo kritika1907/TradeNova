@@ -1,4 +1,23 @@
-Ticker,Action,Quantity,Price,Total,Status,Username
-AAPL,Buy,1,211.73,211.73,Filled,abc123
-UL,Buy,2,53.09,106.18,Filled,test123
-UL,Buy,1,53.09,53.09,Filled,test123
+Username,Ticker,Action,Quantity,Price,Total,Status,timestamp
+userA,AAPL,Buy,10,195.0,1950.0,Filled,2025-08-06 13:48:00
+userA,AAPL,Buy,5,198.5,992.5,Filled,2025-08-06 13:48:00
+userB,AAPL,Sell,18,205.0,3690.0,Filled,2025-08-06 13:48:00
+userB,GOOG,Buy,7,185.0,1295.0,Filled,2025-08-06 13:48:00
+userC,GOOG,Buy,3,182.0,546.0,Filled,2025-08-06 14:48:00
+userA,GOOG,Sell,5,190.0,950.0,Filled,2025-08-06 14:48:00
+userA,UL,Buy,20,55.5,1110.0,Filled,2025-08-06 14:48:00
+userC,UL,Buy,10,56.0,560.0,Filled,2025-08-06 14:48:00
+userC,UL,Sell,15,54.0,810.0,Filled,2025-08-06 14:48:00
+userB,WMT,Buy,8,145.0,1160.0,Filled,2025-08-06 15:48:00
+userB,WMT,Sell  ,10,148.0,1480.0,Filled,2025-08-06 15:48:00
+userD,TSLA,Buy,15,225.0,3375.0,Filled,2025-08-06 15:48:00
+userA,TSLA,Sell,5,235.0,1175.0,Filled,2025-08-06 15:48:00
+userC,IBM,Buy,12,140.0,1680.0,Filled,2025-08-06 15:48:00
+userD,MSFT,Buy,6,320.0,1920.0,Filled,2025-08-06 16:48:00
+userA,MSFT,Sell,8,330.0,2640.0,Filled,2025-08-06 16:48:00
+userB,WMT,Buy,10,150.0,1500.0,Filled,2025-08-07 10:15:00
+userC,WMT,Sell,5,152.5,762.5,Filled,2025-08-07 10:15:00
+userD,TSLA,Buy,3,850.0,2550.0,Filled,2025-08-07 10:30:00
+userA,MSFT,Sell,2,860.0,1720.0,Filled,2025-08-07 10:30:00
+userB,UL,Buy,8,450.0,3600.0,Filled,2025-08-07 11:00:00
+userD,AAPL,Sell,4,455.0,1820.0,Filled,2025-08-07 11:00:00
