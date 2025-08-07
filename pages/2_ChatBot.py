@@ -163,6 +163,7 @@ st.title("🤖 Chat with StockBot")
 ticker_options = ["AAPL", "GOOG", "IBM", "MSFT", "TSLA", "UL", "WMT"]
 ticker = st.selectbox("Select Ticker", ticker_options)
 
+# --- User Prompt ---
 news_files = ["news_data/simulated_July_news_2025.json", "news_data/simulated_August_news_2025.json"]
 price_info = get_price_trend(ticker)
 news_info = get_recent_news(ticker, news_files)
@@ -176,6 +177,23 @@ Recent Prices:
 Recent News Headlines:
 {news_info}
 """
+
+st.markdown("### 💬 Ask about the stock or get a prediction")
+user_input = st.text_input("Your question", placeholder="e.g., Will TSLA go up tomorrow?")
+
+if user_input:
+    if "chart" in user_input.lower():
+        st.markdown("### 📊 Full Price Chart")
+        fig = px.line(df_full, x='timestamp', y='close', title=f"{ticker} Full Price Chart")
+        fig.update_yaxes(title="Price (₹)")
+        st.plotly_chart(fig, use_container_width=True)
+    else:
+        with st.spinner("Thinking..."):
+            reply = generate_response(user_input, context)
+        st.markdown("**🧠 Assistant says:**")
+        st.success(reply)
+
+
 
 # --- Show default chart ---
 st.markdown("### 📊 Recent Price Trend")
@@ -194,19 +212,3 @@ fig2 = px.line(df_ma.tail(100), x='timestamp', y=['close', 'MA7', 'Volatility'],
                title=f"{ticker} - Moving Average & Volatility")
 fig2.update_yaxes(title="Value")
 st.plotly_chart(fig2, use_container_width=True)
-
-# --- User Prompt ---
-st.markdown("### 💬 Ask about the stock or get a prediction")
-user_input = st.text_input("Your question", placeholder="e.g., Will TSLA go up tomorrow?")
-
-if user_input:
-    if "chart" in user_input.lower():
-        st.markdown("### 📊 Full Price Chart")
-        fig = px.line(df_full, x='timestamp', y='close', title=f"{ticker} Full Price Chart")
-        fig.update_yaxes(title="Price (₹)")
-        st.plotly_chart(fig, use_container_width=True)
-    else:
-        with st.spinner("Thinking..."):
-            reply = generate_response(user_input, context)
-        st.markdown("**🧠 Assistant says:**")
-        st.success(reply)

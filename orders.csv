@@ -2,3 +2,4 @@ Ticker,Action,Quantity,Price,Total,Status,Username
 AAPL,Buy,1,211.73,211.73,Filled,abc123
 UL,Buy,2,53.09,106.18,Filled,test123
 UL,Buy,1,53.09,53.09,Filled,test123
+UL,Buy,1,55.72,55.72,Filled,abc123

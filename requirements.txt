@@ -8,3 +8,4 @@ yfinance
 requests
 python-dotenv
 kaleido>=0.2.1
+streamlit_autorefresh
