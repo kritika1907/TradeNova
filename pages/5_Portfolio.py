@@ -7,6 +7,10 @@ import glob
 # import json
 import numpy as np
 
+if 'logged_in' not in st.session_state or not st.session_state.logged_in:
+    st.switch_page("./Login.py")
+    st.stop()
+
 data_folder = "simulation_historical_data"
 files = os.listdir(data_folder)
 assets = [f.split('_')[0] for f in files if f.endswith('.csv')]
