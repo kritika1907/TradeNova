@@ -1,7 +1,4 @@
-Ticker,Action,Quantity,Price,Total,Status
-NIFTY,Buy,1,230.0,230.0,Filled
-NIFTY,Buy,1,230.0,230.0,Filled
-AAPL,Sell,1,250.0,250.0,Filled
-AAPL,Sell,1,502.07,502.07,Filled
-GOOG,Buy,1,182.66,182.66,Filled
-AAPL,Buy,1,212.87,212.87,Filled
+Ticker,Action,Quantity,Price,Total,Status,Username
+AAPL,Buy,1,211.73,211.73,Filled,abc123
+UL,Buy,2,53.09,106.18,Filled,test123
+UL,Buy,1,53.09,53.09,Filled,test123

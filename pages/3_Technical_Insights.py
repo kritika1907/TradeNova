@@ -4,6 +4,10 @@ import os
 import plotly.graph_objects as go
 import plotly.express as px
 
+if 'logged_in' not in st.session_state or not st.session_state.logged_in:
+    st.switch_page("./Login.py")
+    st.stop()
+
 # ---------------- Page Configuration ---------------- #
 st.set_page_config(
     page_title="📈 Stock Insights Dashboard",
@@ -17,7 +21,6 @@ st.markdown("""
         .metric-card {
             border-radius: 1rem;
             padding: 1rem;
-            background-color: #f6f6f6;
             box-shadow: 0 0 8px rgba(0, 0, 0, 0.05);
             text-align: center;
         }

@@ -100,6 +100,10 @@ import json
 import plotly.express as px
 from openai import OpenAI
 
+if 'logged_in' not in st.session_state or not st.session_state.logged_in:
+    st.switch_page("./Login.py")
+    st.stop()
+
 # --- Ollama client ---
 client = OpenAI(base_url="http://localhost:11434/v1", api_key="sk-localdemo")
 MODEL = "gemma3:1b"

@@ -5,6 +5,10 @@ import glob
 import json
 import plotly.express as px
 
+if 'logged_in' not in st.session_state or not st.session_state.logged_in:
+    st.switch_page("./Login.py")
+    st.stop()
+
 # --- Page Configuration ---
 st.set_page_config(layout="wide")
 

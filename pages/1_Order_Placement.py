@@ -6,6 +6,43 @@ import datetime
 import plotly.graph_objects as go
 import json
 
+# from streamlit_extras.stylable_container import stylable_container
+
+if 'logged_in' not in st.session_state or not st.session_state.logged_in:
+    st.switch_page("./Login.py")
+    st.stop()
+    
+st.set_page_config(layout="wide")
+
+username = st.session_state.get("username", None)
+if not username:
+    st.warning("Please log in to continue.")
+    st.stop()
+
+def update_user_balance(username: str, new_balance: float, user_file="users.csv"):
+    if not os.path.exists(user_file):
+        return False
+
+    df = pd.read_csv(user_file)
+    if username not in df['username'].values:
+        return False
+
+    df.loc[df['username'] == username, 'balance'] = new_balance
+    df.to_csv(user_file, index=False)
+    return True
+
+def get_user_balance(username: str, user_file="users.csv"):
+    if not os.path.exists(user_file):
+        return None
+
+    df = pd.read_csv(user_file)
+    user_row = df[df['username'] == username]
+    if user_row.empty:
+        return None
+
+    return float(user_row.iloc[0]['balance'])
+
+
 def load_today_news(files):
     today_key = datetime.datetime.now().strftime("%Y%m%d")
     news_list = []
@@ -31,14 +68,39 @@ def display_news(news_list, filter_ticker=None):
         st.markdown("### 📰 Today's News")
         for i, article in enumerate(top_news):
             st.markdown(f"""
-            <div style="padding: 10px; margin-bottom: 10px; border-radius: 10px; background-color: #f5f5f5; box-shadow: 2px 2px 6px rgba(0,0,0,0.1);">
+            <style>
+            .news-card {{
+                padding: 10px;
+                margin-bottom: 10px;
+                border-radius: 10px;
+                background-color: var(--background-color);
+                box-shadow: 2px 2px 6px rgba(0,0,0,0.2);
+                color: var(--text-color);
+            }}
+
+            @media (prefers-color-scheme: dark) {{
+                .news-card {{
+                    background-color: #1e1e1e;
+                    color: #e0e0e0;
+                }}
+            }}
+
+            @media (prefers-color-scheme: light) {{
+                .news-card {{
+                    background-color: #f5f5f5;
+                    color: #333333;
+                }}
+            }}
+            </style>
+
+            <div class="news-card">
                 <b>{i+1}. {article['title']}</b><br>
                 <span style="color: gray; font-size: 13px;">Published: {article['time_published'][9:11]}:{article['time_published'][11:13]}</span>
             </div>
             """, unsafe_allow_html=True)
     else:
         st.info("No news found for today.")
-
+        
 def show_price_chart(ticker, matched_time):
     """
     Displays a line chart centered around the matched time
@@ -121,18 +183,29 @@ def get_current_market_price(ticker):
 
 
 # Constants
-STARTING_FUNDS = 100000  # ₹1,00,000
+# ... [All your existing imports and login checks remain the same]
+
+# Constants
+user_balance = get_user_balance(username)
+if user_balance is None:
+    st.error("User not found in database.")
+    st.stop()
+st.session_state.funds = user_balance
+
 ORDER_FILE = "orders.csv"
+USER_FILE = "users.csv"
 
-# Initialize session state
-if 'funds' not in st.session_state:
-    st.session_state.funds = STARTING_FUNDS
-
+# Initialize orders DataFrame
 if 'orders' not in st.session_state:
     if os.path.exists(ORDER_FILE):
-        st.session_state.orders = pd.read_csv(ORDER_FILE)
+        df = pd.read_csv(ORDER_FILE)
+        if "Username" not in df.columns:
+            df["Username"] = ""  # Ensure the column exists
+            df.to_csv(ORDER_FILE, index=False)
+        st.session_state.orders = df
     else:
-        st.session_state.orders = pd.DataFrame(columns=["Ticker", "Action", "Quantity", "Price", "Total", "Status"])
+        st.session_state.orders = pd.DataFrame(columns=["Username", "Ticker", "Action", "Quantity", "Price", "Total", "Status"])
+        st.session_state.orders.to_csv(ORDER_FILE, index=False)
 
 st.title("📈 Order Placement")
 ticker_options = ["AAPL", "GOOG", "IBM", "MSFT", "TSLA", "UL", "WMT"]
@@ -144,7 +217,7 @@ show_price_chart(ticker, matched_time)
 st.markdown(f"🕒 Simulated Market Time: `{matched_time}`")
 st.markdown(f"💸 Market Price for `{ticker}`: ₹ `{market_price}`")
 
-# --- Form for Order ---
+# --- Order Placement Form ---
 with st.form("order_form"):
     st.subheader("Place a Mock Order")
     action = st.selectbox("Buy or Sell", ["Buy", "Sell"])
@@ -153,62 +226,69 @@ with st.form("order_form"):
     submitted = st.form_submit_button("Place Order")
 
     if submitted:
-        # Validate inputs
-        if not ticker:
-            st.warning("Please enter a ticker symbol.")
-        else:
-            try:
-                price = float(input_price) if input_price else market_price
-                total = price * quantity
+        try:
+            price = float(input_price) if input_price else market_price
+            total = price * quantity
 
-                if action == "Buy" and total > st.session_state.funds:
-                    st.error(f"Not enough funds. Available: ₹{st.session_state.funds:.2f}")
+            if action == "Buy" and total > st.session_state.funds:
+                st.error(f"Not enough funds. Available: ₹{st.session_state.funds:.2f}")
+            else:
+                status = "Filled"
+                if action == "Buy":
+                    st.session_state.funds -= total
                 else:
-                    # Process order
-                    status = "Filled"
-                    if action == "Buy":
-                        st.session_state.funds -= total
-                    else:
-                        st.session_state.funds += total
+                    st.session_state.funds += total
 
-                    # Add to ledger
-                    new_order = pd.DataFrame([{
-                        "Ticker": ticker,
-                        "Action": action,
-                        "Quantity": quantity,
-                        "Price": price,
-                        "Total": total,
-                        "Status": status
-                    }])
-                    st.session_state.orders = pd.concat([st.session_state.orders, new_order], ignore_index=True)
-                    st.success(f"Order {status} at ₹{price:.2f} per share.")
-                    st.balloons()
+                update_user_balance(username, st.session_state.funds)
 
-                    # Save to CSV
-                    st.session_state.orders.to_csv(ORDER_FILE, index=False)
+                new_order = pd.DataFrame([{
+                    "Ticker": ticker,
+                    "Action": action,
+                    "Quantity": quantity,
+                    "Price": price,
+                    "Total": total,
+                    "Status": status,
+                    "Username": username,
+                }])
+                st.session_state.orders = pd.concat([st.session_state.orders, new_order], ignore_index=True)
+                st.success(f"Order {status} at ₹{price:.2f} per share.")
+                st.balloons()
 
-            except ValueError:
-                st.warning("Please enter a valid price or leave it blank.")
+                # Save updated orders
+                st.session_state.orders.to_csv(ORDER_FILE, index=False)
 
-# Show remaining funds
-initial_funds = STARTING_FUNDS
-orders_df = st.session_state.orders
+        except ValueError:
+            st.warning("Please enter a valid price or leave it blank.")
 
-buy_total = orders_df[orders_df['Action'] == 'Buy']['Total'].sum()
-sell_total = orders_df[orders_df['Action'] == 'Sell']['Total'].sum()
-available_funds = initial_funds - buy_total + sell_total
-st.info(f"💰 Available Funds: ₹{available_funds:.2f}")
+# --- Filter Orders and Calculate Funds ---
+if os.path.exists(ORDER_FILE):
+    orders_df = pd.read_csv(ORDER_FILE)
+else:
+    orders_df = pd.DataFrame(columns=["Username", "Ticker", "Action", "Quantity", "Price", "Total", "Status"])
 
-# Show ledger
+user_orders = orders_df[orders_df["Username"] == username]
+
+# Always reload the current balance from users.csv
+user_balance = get_user_balance(username)
+if user_balance is None:
+    st.error("Unable to fetch updated balance from users.csv")
+    st.stop()
+    
+user_orders = user_orders.drop(columns = ['Username'])
+buy_total = user_orders[user_orders['Action'] == 'Buy']['Total'].sum()
+sell_total = user_orders[user_orders['Action'] == 'Sell']['Total'].sum()
+st.info(f"💰 Available Funds: ₹{user_balance:.2f}")
+
+# --- Show Trade Ledger ---
 st.subheader("📜 Trade Ledger")
-st.dataframe(st.session_state.orders, use_container_width=True)
+st.dataframe(user_orders, use_container_width=True)
 
+# --- Show News ---
 news_files = ["news_data/simulated_July_news_2025.json", "news_data/simulated_August_news_2025.json"]
 all_news = load_today_news(news_files)
 
-# Add option to filter by selected stock
 st.markdown("### 🗂️ News Filter")
 filter_option = st.radio("View news for:", ("All", "Selected Stock"))
-
 selected_filter = ticker if filter_option == "Selected Stock" else None
 display_news(all_news, filter_ticker=selected_filter)
+
