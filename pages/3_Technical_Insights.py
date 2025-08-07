@@ -47,11 +47,15 @@ def load_mock_stock_files():
     files = {}
     for file in os.listdir(DATA_DIR):
         if file.endswith("_historical.csv"):
-            symbol = file.replace("_historical.csv", "").upper()
-            files[symbol] = os.path.join(DATA_DIR, file)
+            symbol_part = file.replace("_historical.csv", "").upper()
+            # Exclude files where symbol has an underscore (like GOOG_2025)
+            if "_" not in symbol_part:
+                files[symbol_part] = os.path.join(DATA_DIR, file)
     return files
 
 stock_files = load_mock_stock_files()
+
+selected_stock = st.selectbox("📌 Select a Stock", sorted(stock_files.keys()), key="main_stock_selector")
 
 # ---------------- Sidebar ---------------- #
 st.sidebar.header("Controls")
@@ -59,7 +63,7 @@ if not stock_files:
     st.sidebar.error("⚠️ No stock data files found.")
     st.stop()
 
-selected_stock = st.sidebar.selectbox("📌 Select a Stock", sorted(stock_files.keys()))
+#selected_stock = st.sidebar.selectbox("📌 Select a Stock", sorted(stock_files.keys()))
 
 compare_toggle = st.sidebar.checkbox("📊 ROI Comparison")
 comparison_stock = None
