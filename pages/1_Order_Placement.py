@@ -339,6 +339,7 @@ if place_order:
                         "Total": total,
                         "Status": status,
                         "Username": username,
+                        "timestamp": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
                     }])
                     st.session_state.orders = pd.concat([st.session_state.orders, new_order], ignore_index=True)
                     st.success(f"Order {status} at ₹{price:.2f} per share.")
